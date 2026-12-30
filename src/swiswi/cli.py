@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
+import unicodedata
 from dataclasses import asdict
 from pathlib import Path
 
@@ -14,12 +16,13 @@ from .transcript import TranscriptError, load
 
 
 def projects() -> Path:
-    return Path.home() / ".claude" / "projects"
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"
 
 
 def newest(folder: Path | None = None) -> Path:
     """The latest session of the project in this folder."""
-    here = (folder or projects()) / re.sub(r"[^A-Za-z0-9]", "-", str(Path.cwd()))
+    # Claude Code composes the letters first. On a Mac a Korean folder name can come in pieces, which would give more dashes.
+    here = (folder or projects()) / re.sub(r"[^A-Za-z0-9]", "-", unicodedata.normalize("NFC", str(Path.cwd())))
     files = sorted(here.glob("*.jsonl"), key=lambda p: p.stat().st_mtime)
     if not files:
         raise TranscriptError("No Claude Code session was found for this folder. Name a session file: swiswi check SESSION.jsonl")

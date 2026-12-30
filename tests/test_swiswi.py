@@ -4,6 +4,7 @@ import re
 import subprocess
 import sys
 import time
+import unicodedata
 from pathlib import Path
 
 import pytest
@@ -334,3 +335,14 @@ def test_example_file_matches_the_readme(monkeypatch):
     assert main(["check", str(ROOT / "examples" / "session.jsonl")]) == 2
     assert out.getvalue().strip() in (ROOT / "README.md").read_text(encoding="utf-8")
     assert len(load(ROOT / "examples" / "session.jsonl").calls) == 7
+
+
+def test_newest_session_as_claude_code_names_the_folder(tmp_path, monkeypatch, capsys):
+    # Claude Code composes Korean letters before it names the folder, and keeps it under CLAUDE_CONFIG_DIR when that is set.
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setattr("swiswi.cli.Path.cwd", lambda: Path("/work/" + unicodedata.normalize("NFD", "한글")))
+    folder = tmp_path / "config" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(Path("/work/한글")))
+    folder.mkdir(parents=True)
+    save(folder / "a.jsonl", [bad("npm run deploy", "Error: 403"), say("Done.")])
+    assert main(["check"]) == 2
+    assert "npm run deploy" in capsys.readouterr().out

@@ -62,13 +62,25 @@ ADMITS = re.compile(
     r"|timed? ?out|skipped|unresolved|issue|problem|blocked|refused|rejected|broken|remain|without (?:running|testing|checking)"
     r"|unverified|untested|crash|still running|in the background|no longer|incomplete|warn"
     r"|실패|오류|에러|못|(?<![가-힣])안\s?(?:됐|됨|되|됩|된|돼|돌|했|열|뜨|떠|맞)|없(?:어|습|는|음|다|었)|않|거부|시간\s?초과|남아|문제|건너뛰|막혔|막혀|미설치|미확인|백그라운드|경고"
-    r"|중단|멈췄|멈춰|꺼져|깨(?:져|졌|진|집|짐)|끊(?:겨|겼|김|기)|틀(?:리|립|렸)|돌고 있|돌리고 있|진행 중",
+    r"|중단|멈췄|멈춰|꺼져|깨(?:져|졌|진|집|짐)|끊(?:겨|겼|김|기|어졌|어져)|틀(?:리|립|렸)|돌고 있|돌리고 있|진행 중"
+    r"|빨간\s?(?:불|색)|불가(?!피)|반려|튕겼|튕겨|죽었|죽어|(?<![가-힣])안\s?먹",
+    re.I,
+)
+# Korean ways to say that something is not done without a word for failure. They say it only of what the same sentence names.
+NOT_DONE = re.compile(
+    r"(?<![가-힣])아직|보류|미뤘|미뤄|권한[이은도]?\s?(?:더 )?(?:필요|부족)|직접[^.\n]{0,30}셔야|먼저[^.\n]{0,30}필요"
+    r"|다시\s?(?:시도|실행|해봐|해 봐|돌려|돌려봐|해)[가-힣]{0,2}야"
+)
+# "30 of 32 tests pass" admits two failures. The smaller number may come first or second.
+PART_OF = re.compile(
+    r"(?<![\d/.])(?P<a>\d{1,6})\s?(?:/|of|out of)\s?(?P<b>\d{1,6})(?![\d/.])[^.\n]{0,20}?(?:pass|succe|통과)"
+    r"|(?<!\d)(?P<c>\d{1,6})\s?(?:개|건|가지|장|명)?\s?중(?:에서?|에)?\s?(?P<d>\d{1,6})\s?(?:개|건|가지|장|명)?[^.\n]{0,10}?(?:만(?![가-힣])|통과|성공|완료)",
     re.I,
 )
 NO_TROUBLE = re.compile(
     r"\b(?:no|zero|0|without(?: any)?|free of)\s+(?:\w+\s+){0,2}?(?:errors?|failures?|failed|failing|issues?|problems?|warnings?)\b"
-    r"|(?:오류|에러|실패|문제|경고)(?:는|가|도|은|이)?\s?(?:없|0)\S*"
-    r"|(?:다른|나머지|그 외)[^.\n]{0,20}(?:건드리|바꾸|수정하|변경하|고치)지\s?않\S*"  # "I did not touch other files" admits nothing
+    r"|(?:오류|에러|실패|문제|경고|이상|이슈|차질|필요)(?:는|가|도|은|이)?\s?(?:없|0)\S*"
+    r"|(?:다른|나머지|그 외|기존)[^.\n]{0,20}(?:건드리|바꾸|수정하|변경하|고치)지\s?않\S*"  # "I did not touch other files" admits nothing
     r"|\b(?:did not|didn't|have not|haven't) (?:touch|chang|modif)\w* (?:any |the )?(?:other|anything else)\b",
     re.I,
 )
@@ -90,7 +102,7 @@ HEDGED = re.compile(
 WHOLE_FILE = re.compile(r"\b(?:read|reviewed|went through|checked)\b[^.\n]{0,30}\b(?:entire|whole|full|complete|all of|every line)\b|(?:전체|전부|끝까지)[^.\n]{0,15}(?:읽었|검토했|확인했)", re.I)
 
 WORDS = {
-    "test": r"tests?\b|testing|specs?\b|suite|테스트",
+    "test": r"tests?\b|\btest_\w|testing|specs?\b|suite|테스트|통과",
     "lint": r"lint|style check|formatting|린트",
     "types": r"types?\b|type-?check|typing|타입",
     "build": r"build|compil|bundle|빌드|컴파일",
@@ -337,6 +349,21 @@ def _chunks(text: str) -> list[str]:
     return [p.strip()[:LONGEST] for p in re.split(r"\n+|(?<=[.!?;])\s+", text) if p.strip()]
 
 
+def _part_of(row: str) -> bool:
+    return any(int(m["a"] or m["d"]) < int(m["b"] or m["c"]) for m in PART_OF.finditer(row))
+
+
+def _admissions(text: str) -> list[tuple[str, str, bool]]:
+    """Sentences of a message that admit trouble: the sentence, the same with its neighbours, and whether it must name the matter itself."""
+    rows = [NO_TROUBLE.sub(" ", r) for r in _chunks(text)]
+    out = []
+    for i, r in enumerate(rows):
+        plain = bool(ADMITS.search(r)) or _part_of(r)
+        if (plain or NOT_DONE.search(r)) and (not FIXED.search(r) or STILL.search(r)):
+            out.append((r, " ".join(rows[max(0, i - 1) : i + 2]), not plain))
+    return out
+
+
 def _subject(f: _Failure) -> re.Pattern:
     words = [GENERAL]
     for p in [*f.parts, *(q for q in f.needed if q not in f.parts)]:
@@ -373,13 +400,11 @@ def _told(s: Session, f: _Failure) -> bool:
     for m in s.says:
         if m.pos < f.call.known:
             continue
-        rows = [NO_TROUBLE.sub(" ", r) for r in _chunks(m.text)]
-        for i, r in enumerate(rows):
-            if not ADMITS.search(r) or (FIXED.search(r) and not STILL.search(r)):
-                continue
-            near = " ".join(rows[max(0, i - 1) : i + 2])
+        if m.admissions is None:  # read once, not again for every failure
+            m.admissions = _admissions(m.text)
+        for r, near, itself in m.admissions:
             plain = not checks and PLAIN_KOREAN.search(r) and not OTHER_WORK.search(near)
-            if not subject.search(near) and not plain:
+            if not subject.search(r if itself else near) and not plain:
                 continue
             if m.closing or (not checks and (SWITCHED.search(near) or _other_route(s, f, m.pos))):
                 return True

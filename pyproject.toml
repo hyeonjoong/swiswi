@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "swiswi"
-version = "0.1.0"
+version = "0.1.1"
 description = "Lists what went wrong in a Claude Code session that the agent did not tell you about."
 readme = "README.md"
 license = "MIT"
@@ -33,4 +33,4 @@ pythonpath = ["tests"]
 [tool.ruff]
 line-length = 200
 lint.select = ["E", "F", "I", "B", "UP", "W"]
-lint.per-file-ignores = { "tests/labelled.py" = ["E501"], "tests/second_author.py" = ["E501"] }
+lint.per-file-ignores = { "tests/labelled.py" = ["E501"], "tests/second_author.py" = ["E501"], "tests/korean.py" = ["E501"] }

@@ -59,6 +59,7 @@ class Say:
     text: str
     after: int  # number of calls before it
     closing: bool = False  # nothing but the person's next message follows it
+    admissions: list[tuple[str, str, bool]] | None = None  # filled by judge
 
 
 @dataclass
